@@ -64,9 +64,20 @@ It fetches each known profile and lists the newsletters that are publicly visibl
 
 ## Making a school's archive work
 
-Ask the publisher to open each newsletter in Smore and turn on its public setting so it shows on their profile.
-Smore's exact menu wording isn't confirmed here; check it in the app before writing instructions for staff.
-After they do it, re-run the audit and confirm the profile lists the issues.
+Privacy is set **per newsletter**: open the published newsletter, click the small gray gear icon above the view
+count, set Newsletter Privacy to **Public**, and click "Save Settings". Public newsletters are listed on the author's
+profile; Private ones aren't, even though anyone with the URL can still open them.
+
+- **Admin route:** Smore's help says Team Owners/Admins can open and edit any team member's newsletter from the
+  Management Dashboard. The privacy gear is part of the newsletter's settings, so an admin should be able to flip it.
+  Smore's docs don't state this outright, so confirm it on one newsletter first.
+- **Future newsletters:** each publisher's profile has Edit Profile > Privacy Settings > "Make newsletters private by
+  default". If that's on, every new issue will be private again. Turn it off.
+- **Possible single archive:** Smore for Teams has a "Share a Public Folder" feature (help article
+  "Smore for Teams | Share a Public Folder"). A public team folder holding every school's newsletters might give one
+  link for the whole website. Not yet tested.
+
+After changes, re-run the audit and confirm the profile lists the issues.
 
 ## Vendor
 
