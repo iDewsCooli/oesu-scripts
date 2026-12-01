@@ -70,7 +70,8 @@ profile; Private ones aren't, even though anyone with the URL can still open the
 
 - **Admin route:** Smore's help says Team Owners/Admins can open and edit any team member's newsletter from the
   Management Dashboard. The privacy gear is part of the newsletter's settings, so an admin should be able to flip it.
-  Smore's docs don't state this outright, so confirm it on one newsletter first.
+  **Confirmed 2026-12-01:** Jeff set Bridget's TES `azjyf` to Public from his admin login, and it then appeared on
+  her profile.
 - **Future newsletters:** each publisher's profile has Edit Profile > Privacy Settings > "Make newsletters private by
   default". If that's on, every new issue will be private again. Turn it off.
 - **Possible single archive:** Smore for Teams has a "Share a Public Folder" feature (help article
