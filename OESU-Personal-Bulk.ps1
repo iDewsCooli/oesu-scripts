@@ -1,7 +1,8 @@
 <#
 =======================================================================
  OESU-Personal-Bulk.ps1
- Version 1.0  (2026-12-11)
+ Version 1.1  (2026-12-11)  1.1: alias and address shape matching,
+                              EmailHints, empty folders skipped
 
  Copies every personal home folder on OESU2019 (C:\Data\users\<Person>)
  into Google Drive in one unattended run, so a complete duplicate exists
@@ -50,7 +51,7 @@ param(
 )
 # Through the OESU - Run Script launcher: Mode is the action, WhatIf must be
 # an explicit false for Start or Stop, and Params JSON keys arrive as env vars
-# (Only, ArchiveAs, KnownArchive, NameHints). Staff names live in those
+# (Only, ArchiveAs, KnownArchive, NameHints, EmailHints). Staff names live in those
 # variables, not in this public file.
 if (-not $Action) { $Action = if ($env:Mode) { $env:Mode } else { 'Plan' } }
 if ($Action -notin @('Plan','Start','Status','Stop','Worker')) { Write-Output "STOP: unknown action $Action"; exit 2 }
@@ -59,7 +60,7 @@ if (-not $ArchiveAs) { $ArchiveAs = $env:ArchiveAs }
 $Live = ($env:WhatIf -eq 'false')
 
 $ErrorActionPreference = 'Continue'
-$Version   = '1.0'
+$Version   = '1.1'
 $Base      = 'C:\Migration\personal-bulk'
 $Users     = 'C:\Data\users'
 $Domain    = 'oesu.org'
@@ -93,6 +94,8 @@ $PersonalFolders = @(Get-ChildItem -LiteralPath $Users -Directory -Force -ErrorA
 #   KnownArchive  comma list of folders that go to the archive regardless
 #   NameHints     Folder=Given Family;Folder=Given Family
 $KnownArchive = @(); if ($env:KnownArchive) { $KnownArchive = @($env:KnownArchive -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+$EmailHints = @{}
+if ($env:EmailHints) { foreach ($p in ($env:EmailHints -split ';')) { if ($p -match '^\s*([^=]+?)\s*=\s*(\S+@\S+)\s*$') { $EmailHints[$Matches[1]] = $Matches[2] } } }
 $KnownNames = @{}
 if ($env:NameHints) { foreach ($p in ($env:NameHints -split ';')) { if ($p -match '^\s*([^=]+?)\s*=\s*(\S+)\s+(.+?)\s*$') { $KnownNames[$Matches[1]] = @($Matches[2], $Matches[3]) } } }
 
@@ -322,6 +325,24 @@ if ($Action -eq 'Plan') {
             }
         }
         if (-not $email -and $G.Count -eq 0) { $email = ($f -replace '_','.').ToLower() + "@$Domain"; $notes.Add('email guessed, no directory') }
+        # Last tries: common address shapes, then ask Google to resolve the
+        # guess in case it is an alias of a different primary address.
+        if (-not $email -and $G.Count -gt 0) {
+            $pp = @($f -split '[._]', 2)
+            if ($pp.Count -eq 2) {
+                $fn = $pp[0].ToLower(); $ln = ($pp[1] -replace '[^A-Za-z-]','').ToLower()
+                foreach ($c in @("$fn$ln@$Domain", "$($fn.Substring(0,1))$ln@$Domain", "$fn.$($ln -replace '-','')@$Domain")) {
+                    if (-not $email -and $byEmail.ContainsKey($c)) { $email = $c; $notes.Add('matched by address shape') }
+                }
+            }
+            if (-not $email) {
+                $guess = ($f -replace '_','.').ToLower() + "@$Domain"
+                $inf = & $gam info user $guess fields primaryemail 2>&1 | Select-Object -First 3
+                $m = [regex]::Match(($inf -join ' '), 'User:\s*([^\s,]+@[^\s,]+)')
+                if ($m.Success -and $byEmail.ContainsKey($m.Groups[1].Value.ToLower())) { $email = $m.Groups[1].Value.ToLower(); $notes.Add("alias $guess resolves here") }
+            }
+        }
+        if ($EmailHints.ContainsKey($f)) { $email = $EmailHints[$f].ToLower(); $notes.Add('email from hint') }
         $gUser = if ($email) { $byEmail[$email] } else { $null }
         $suspended = if ($gUser) { "$($gUser.suspended)" } else { '' }
         $ou = if ($gUser) { "$($gUser.orgUnitPath)" } else { '' }
@@ -366,6 +387,7 @@ if ($Action -eq 'Plan') {
 
         $fa = Filter-Args $route
         $sz = Rc-Size $src '' $fa
+        if ($sz -and [long]$sz.count -eq 0 -and -not $ov.ContainsKey($f)) { $route = 'Skip'; $notes.Add('no files to copy') }
         $hb = $null
         if ($route -eq 'MyDrive') {
             $ia = @('--ignore-case'); foreach ($x in $HeldBack) { $ia += @('--include', $x) }
