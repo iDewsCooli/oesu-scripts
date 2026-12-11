@@ -1,8 +1,11 @@
 <#
 =======================================================================
  OESU-Personal-Bulk.ps1
- Version 1.1  (2026-12-11)  1.1: alias and address shape matching,
+ Version 1.2  (2026-12-11)  1.1: alias and address shape matching,
                               EmailHints, empty folders skipped
+                              1.2: Freeze and Unfreeze for the cutover;
+                              --update so a file edited in Drive after
+                              the copy is never overwritten
 
  Copies every personal home folder on OESU2019 (C:\Data\users\<Person>)
  into Google Drive in one unattended run, so a complete duplicate exists
@@ -37,6 +40,12 @@
    Status   Progress table from status.csv plus the worker log tail.
    Stop     Ends the scheduled task and any rclone it started.
    Worker   What the task runs. Not for direct use.
+   Freeze   Monday cutover. For each current staff folder whose copy
+            verified within MaxAgeHours (default 24): saves the ACL to
+            C:\Migration\freeze-acl-backup, denies that person write and
+            delete, leaves MOVED TO GOOGLE DRIVE.txt. Plan only unless
+            WhatIf=false. Former staff folders are not touched.
+   Unfreeze Removes those denies again (WhatIf=false).
 
  FILES   C:\Migration\personal-bulk\  manifest.csv, overrides.csv,
          status.csv, google-users.csv, logs\
@@ -54,13 +63,13 @@ param(
 # (Only, ArchiveAs, KnownArchive, NameHints, EmailHints). Staff names live in those
 # variables, not in this public file.
 if (-not $Action) { $Action = if ($env:Mode) { $env:Mode } else { 'Plan' } }
-if ($Action -notin @('Plan','Start','Status','Stop','Worker')) { Write-Output "STOP: unknown action $Action"; exit 2 }
+if ($Action -notin @('Plan','Start','Status','Stop','Worker','Freeze','Unfreeze')) { Write-Output "STOP: unknown action $Action"; exit 2 }
 if (-not $Only -and $env:Only) { $Only = $env:Only }
 if (-not $ArchiveAs) { $ArchiveAs = $env:ArchiveAs }
 $Live = ($env:WhatIf -eq 'false')
 
 $ErrorActionPreference = 'Continue'
-$Version   = '1.1'
+$Version   = '1.2'
 $Base      = 'C:\Migration\personal-bulk'
 $Users     = 'C:\Data\users'
 $Domain    = 'oesu.org'
@@ -210,7 +219,7 @@ if ($Action -eq 'Status') {
     if ($wl) { Say ''; Say "Last 25 lines of $($wl.Name):"; Get-Content -LiteralPath $wl.FullName -Tail 25 | ForEach-Object { Say "  $_" } }
     Say "DONE|OESU-Personal-Bulk|$Version|status|$env:COMPUTERNAME"; exit 0
 }
-if (($Action -eq 'Start' -or $Action -eq 'Stop') -and -not $Live) {
+if ($Action -in @('Start','Stop','Unfreeze') -and -not $Live) {
     Say "DRY RUN: $Action changes things, so it needs WhatIf=false. Nothing done."
     Say "DONE|OESU-Personal-Bulk|$Version|dryrun|$env:COMPUTERNAME"; exit 0
 }
@@ -421,6 +430,48 @@ if ($Action -eq 'Plan') {
 }
 
 # ======================================================================
+# FREEZE / UNFREEZE: Monday cutover, current staff folders only
+# ======================================================================
+if ($Action -in @('Freeze','Unfreeze')) {
+    if (-not (Test-Path -LiteralPath $Manifest)) { Stop-Now 'Run Plan first.' 'noplan' }
+    $MaxAge = 24; if ($env:MaxAgeHours) { $MaxAge = [double]$env:MaxAgeHours }
+    $rows = @(Import-Csv -LiteralPath $Manifest | Where-Object Route -eq 'MyDrive')
+    if ($Only) { $rows = @($rows | Where-Object { ($Only -split ',') -contains $_.Folder }) }
+    $aclDir = 'C:\Migration\freeze-acl-backup'; Ensure-Dir $aclDir
+    $nb = 'OESU'; try { $nb = (Get-ADDomain -ErrorAction Stop).NetBIOSName } catch { }
+    $done = 0; $skipped = 0
+    foreach ($r in $rows) {
+        $folder = Join-Path $Users $r.Folder
+        if (-not $r.Sam) { Say "SKIP|$($r.Folder)|no personal account on the folder ACL, cannot freeze per folder (share level read only covers it)"; $skipped++; continue }
+        $who = "$nb\$($r.Sam)"
+        if ($Action -eq 'Unfreeze') {
+            if (-not $Live) { Say "PLAN|unfreeze|$folder|$who"; continue }
+            & icacls.exe $folder /remove:d $who /T /C 2>&1 | Out-Null
+            Say "UNFROZE|$($r.Folder)|$who"; $done++; continue
+        }
+        $rp = Join-Path $folder $ReceiptName
+        $rec = $null; try { $rec = Get-Content -LiteralPath $rp -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
+        if (-not $rec) { Say "SKIP|$($r.Folder)|no receipt, copy not verified"; $skipped++; continue }
+        $age = ([datetimeoffset]::UtcNow.ToUnixTimeMilliseconds() - [long]$rec.FinishedUnixMs) / 3600000.0
+        if (-not $rec.Matched) { Say "SKIP|$($r.Folder)|last copy did not verify"; $skipped++; continue }
+        if ($age -gt $MaxAge) { Say ("SKIP|{0}|receipt {1:N1} h old, rerun Start first" -f $r.Folder, $age); $skipped++; continue }
+        $open = @(); try { $open = @(Get-SmbOpenFile -ErrorAction Stop | Where-Object { $_.Path -like "$folder\*" }) } catch { }
+        if (-not $Live) { Say ("PLAN|freeze|{0}|{1}|receipt {2:N1} h old|{3} open files" -f $folder, $who, $age, $open.Count); continue }
+        if ($open.Count -gt 0) { $open | Close-SmbOpenFile -Force -ErrorAction SilentlyContinue }
+        $aclFile = Join-Path $aclDir ("{0}_{1}.acl" -f (($folder -replace '[:\\/ ]+','_').Trim('_')), $Stamp)
+        Push-Location -LiteralPath $Users; & icacls.exe $r.Folder /save $aclFile /T /C 2>&1 | Out-Null; Pop-Location
+        if (-not (Test-Path -LiteralPath $aclFile)) { Say "SKIP|$($r.Folder)|ACL backup failed, nothing changed"; $skipped++; continue }
+        & icacls.exe $folder /deny "${who}:(OI)(CI)(W,D,DC)" /C 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { Say "SKIP|$($r.Folder)|icacls deny failed"; $skipped++; continue }
+        $note = "These files moved to Google Drive on $(Get-Date -Format 'MMMM d, yyyy'). They are in your own My Drive, in the folder $($r.Leaf), and open from the same drive letter on your PC. This folder is now read only and is kept as a safety copy. Questions: Jeff Jamele, jeff.jamele@oesu.org"
+        try { Set-Content -LiteralPath (Join-Path $folder 'MOVED TO GOOGLE DRIVE.txt') -Value $note -Encoding UTF8 -ErrorAction Stop } catch { }
+        Say "FROZE|$($r.Folder)|$who|acl $(Split-Path -Leaf $aclFile)"; $done++
+    }
+    Say "INFO|$Action|$done done|$skipped skipped|live=$Live"
+    Say "DONE|OESU-Personal-Bulk|$Version|$($Action.ToLower())|$env:COMPUTERNAME"; exit 0
+}
+
+# ======================================================================
 # START: hand the manifest to a SYSTEM scheduled task
 # ======================================================================
 if ($Action -eq 'Start') {
@@ -475,7 +526,7 @@ if ($Action -eq 'Worker') {
 
             $ca = @('copy', $src, $dst, '--drive-impersonate', $who, '--transfers', '4', '--checkers', '8',
                     '--drive-chunk-size', '64M', '--retries', '5', '--low-level-retries', '20',
-                    '--local-no-check-updated', '--create-empty-src-dirs', '--bwlimit', $BwLimit,
+                    '--local-no-check-updated', '--create-empty-src-dirs', '--update', '--bwlimit', $BwLimit,
                     '--log-file', $flog, '--log-level', 'INFO', '--stats', '5m') + $fa
             & $RcloneExe @ca
             $st.CopyExit = $LASTEXITCODE
