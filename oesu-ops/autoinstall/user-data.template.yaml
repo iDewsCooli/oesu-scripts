@@ -1,0 +1,43 @@
+#cloud-config
+# Ubuntu Server 24.04 LTS autoinstall for the OESU ops host.
+# Do not edit the placeholders by hand: build-seed.sh fills them from settings.env.
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard: {layout: us}
+  refresh-installer: {update: true}
+  source: {id: ubuntu-server-minimal}
+  network:
+    version: 2
+    ethernets:
+      any-wired:
+        match: {name: "en*"}
+        dhcp4: true            # give it a DHCP reservation on the FortiGate
+  storage:
+    layout:
+      name: lvm
+      sizing-policy: all       # whole OS disk; WIPES the largest local disk
+  identity:
+    hostname: "@@HOSTNAME@@"
+    username: "@@ADMIN_USER@@"
+    password: "@@ADMIN_PASSWORD_HASH@@"
+  ssh:
+    install-server: true
+    allow-pw: false
+    authorized-keys:
+@@SSH_KEYS_YAML@@
+  updates: all
+  shutdown: reboot
+  user-data:
+    timezone: "@@TIMEZONE@@"
+    write_files:
+      - path: /etc/oesu-ops/settings.env
+        permissions: "0600"
+        encoding: b64
+        content: @@SETTINGS_B64@@
+      - path: /usr/local/sbin/oesu-ops-bootstrap.sh
+        permissions: "0750"
+        encoding: b64
+        content: @@BOOTSTRAP_B64@@
+    runcmd:
+      - [bash, -c, "/usr/local/sbin/oesu-ops-bootstrap.sh || echo 'bootstrap failed, see /var/log/oesu-ops-bootstrap.log'"]

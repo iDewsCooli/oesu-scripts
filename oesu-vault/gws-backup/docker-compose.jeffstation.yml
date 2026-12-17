@@ -1,0 +1,25 @@
+# Standby override for JeffStation (Windows, Docker Desktop with WSL2).
+# Same image and code as the primary; only the host paths differ.
+#   docker compose -f docker-compose.yml -f docker-compose.jeffstation.yml run --rm vault status
+# Values come from .env next to this file (written by Install-VaultStandby.ps1).
+services:
+  vault:
+    volumes:
+      - ./config.yaml:/etc/oesu-vault/config.yaml:ro
+      - ${VAULT_ROOT}/secrets:/secrets:ro
+      - vault-data:/data
+      - ${VAULT_ROOT}/kopia:/home/vault/.config/kopia
+      - ${VAULT_ROOT}/kopia-cache:/home/vault/.cache
+      - ${VAULT_ROOT}/gyb:/home/vault/gyb
+    cpus: "2"        # JeffStation is also a desk machine
+    mem_limit: 6g
+
+volumes:
+  vault-data:
+    # The same QNAP NFS export the primary uses, so the standby sees the same
+    # staging, state and run lock. Mounted inside Docker Desktop's Linux VM.
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=${QNAP_ADDR},nfsvers=4,rw,hard"
+      device: ":${QNAP_EXPORT}"
