@@ -1,0 +1,14 @@
+[Unit]
+Description=OESU Vault nightly Google Workspace backup
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/oesu-vault/gws-backup
+ExecStart=/usr/bin/docker compose run --rm vault run
+# A first full backup can take days; never let systemd kill a long night.
+TimeoutStartSec=infinity
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

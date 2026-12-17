@@ -1,0 +1,28 @@
+# OESU Vault on a multi-purpose Linux Docker host.
+# The worker is not a long-running service: the host's systemd timer runs
+#   docker compose run --rm vault run
+# each night (see systemd/). Other services on the host stay independent.
+name: oesu-vault
+
+services:
+  vault:
+    build: .
+    image: oesu/vault:0.1.0
+    restart: "no"
+    network_mode: bridge        # outbound only: Google APIs and Backblaze. No ports published.
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    volumes:
+      - ./config.yaml:/etc/oesu-vault/config.yaml:ro
+      - /srv/oesu-vault/secrets:/secrets:ro      # service account JSON, kopia password, GYB config
+      - /srv/oesu-vault/data:/data               # staging, pending, quarantine, state, logs, restore
+      - /srv/oesu-vault/kopia:/home/vault/.config/kopia   # kopia repository connection
+      - /srv/oesu-vault/kopia-cache:/home/vault/.cache     # kopia cache (rebuildable)
+      - /srv/oesu-vault/gyb:/home/vault/gyb                # GYB service account file and its state
+    environment:
+      TZ: America/New_York
+    # Keep the night's work from starving other services on the host.
+    cpus: "4"
+    mem_limit: 8g

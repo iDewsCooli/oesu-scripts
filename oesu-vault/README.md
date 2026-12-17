@@ -8,14 +8,15 @@ The design and decision record is the Google Doc "OESU Vault: Google Workspace B
 
 | Layer | Tool | Rubrik equivalent |
 |---|---|---|
-| Primary backup of all Google accounts | Synology Active Backup for Google Workspace on a NAS at the central office (no per-user license) | Rubrik for Google Workspace |
+| Primary backup of all Google accounts | `gws-backup/`: rclone, GYB and kopia in Docker on a Linux host, with change tracking and a ransomware gate (Synology Active Backup was the alternative) | Rubrik for Google Workspace |
 | Locked local copy | Synology immutable snapshots (the backup itself cannot be deleted or changed for 30 days) | Atlas append-only filesystem plus Retention Lock |
-| Locked offsite copy | Hyper Backup to Backblaze B2 or Synology C2 with Object Lock (to be proven in the pilot) | Rubrik Cloud Vault |
+| Locked offsite copy | kopia snapshots in Backblaze B2 with Object Lock, Compliance mode | Rubrik Cloud Vault |
 | Early warning | `drive-ransomware-watch.gs` (this folder): Apps Script that reads the Drive audit log every 15 minutes | Anomaly Detection |
 | Status and evidence | "OESU Backup Status" Google Sheet: watch log, alerts, restore drill log | RSC dashboards, VSBIT evidence |
 | Servers (phase 2) | Synology Active Backup for Business on the same NAS, or Veeam | Rubrik CDM |
 
 ## Files
 
+- `gws-backup/`: the nightly backup worker. Start with its README.
 - `drive-ransomware-watch.gs`: read-only ransomware and mass-download detector for Google Drive. Setup steps are in the file header.
 - `../OESU-BackupDiscover.ps1`: read-only server sizing script for phase 2, run through Datto RMM.

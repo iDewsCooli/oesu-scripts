@@ -1,0 +1,12 @@
+[Unit]
+Description=Run OESU Vault every night
+
+[Timer]
+# 7:30 PM: after the school day, finishes before staff log in. A run still
+# going at the next start time is simply not started twice (oneshot).
+OnCalendar=*-*-* 19:30:00
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

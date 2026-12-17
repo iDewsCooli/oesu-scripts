@@ -1,0 +1,65 @@
+# OESU Vault configuration. Copy to config.yaml next to docker-compose.yml.
+# Paths are as seen INSIDE the container.
+
+domain: oesu.org
+
+# Service account with domain-wide delegation (Admin console > Security >
+# API controls > Domain-wide delegation). Scopes to authorize, see README.
+service_account_file: /secrets/vault-sa.json
+
+# Restore-only service account (Drive write scope). Copy its key in only when
+# restoring, then remove it. Leave blank to restore with the account above.
+restore_service_account_file: /secrets/vault-restore-sa.json
+
+# A super admin (or delegated admin with user read and Shared Drive admin
+# rights) that the service account acts as for directory and Shared Drive
+# listing. Use a dedicated account, not a person's.
+admin_subject: vault-admin@oesu.org
+
+scope:
+  include_ous: ["/"]              # or e.g. ["/Staff", "/Students", "/Central Office"]
+  student_ous: ["/Students"]      # OUs counted as students (VERIFY OU names)
+  students: true                  # back up student My Drives
+  include_suspended: true         # departed staff are the most likely to be deleted later
+  shared_drives: true
+  gmail: {staff: true, students: false}
+  exclude_users: []               # service or migration accounts
+
+paths:
+  staging: /data/staging          # the mirror that gets snapshotted
+  pending: /data/pending          # must be on the SAME filesystem as staging
+  quarantine: /data/quarantine    # suspicious listings and files, never snapshotted
+  state: /data/state              # sqlite run history and clean baselines
+  logs: /data/logs
+  restore: /data/restore
+
+concurrency: 4                    # accounts processed at once
+
+rclone:
+  transfers: 8
+  checkers: 16
+  tpslimit: 10                    # Drive API calls per second, per account worker
+  export_formats: docx,xlsx,pptx,svg
+  import_formats: docx,xlsx,pptx  # used only by restore
+  capture_permissions: true       # sharing info saved in each listing for reference
+  extra_args: []
+
+detection:                        # see vault/detect.py
+  min_files_for_ratio: 50         # ratio rules only apply to drives with at least this many files
+  max_modified_ratio: 0.30        # more than 30% of files changed since the last clean backup
+  max_deleted_ratio: 0.30
+  max_renamed_ext: 25             # files whose extension changed
+  ransom_note_hits: 1             # any ransom-note style file name
+  magic_sample: 200               # changed files checked for a matching file header
+  magic_fail_max: 10              # more failures than this rolls the account back
+
+kopia:
+  config_file: /home/vault/.config/kopia/repository.config
+  password_file: /secrets/kopia-password
+
+gyb_config_folder: /home/vault/gyb   # holds oauth2service.json for GYB (GYB writes here too)
+
+report:
+  sheet_id: ""                    # OESU Backup Status sheet; share it with the service account email
+  alert_from: vault-alerts@oesu.org
+  alert_to: [helpdesk@oesu.org, jeff.jamele@oesu.org]
