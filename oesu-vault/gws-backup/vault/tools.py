@@ -94,3 +94,12 @@ def kopia_snapshot(cfg, source: str, tags: dict[str, str], description: str) -> 
 
 def kopia_restore(cfg, snapshot_id: str, subpath: str, dest: str) -> None:
     kopia(cfg, "snapshot", "restore", f"{snapshot_id}/{subpath}".rstrip("/"), dest)
+
+
+def kopia_latest_with_tag(cfg, source: str, tag: str) -> str | None:
+    """Newest snapshot id of `source` carrying tag `key:value` (VERIFY JSON field names on first use)."""
+    out = kopia(cfg, "snapshot", "list", source, "--json").stdout
+    key, _, value = tag.partition(":")
+    snaps = [s for s in json.loads(out or "[]") if (s.get("tags") or {}).get(f"tag:{key}", (s.get("tags") or {}).get(key)) == value]
+    snaps.sort(key=lambda s: s.get("startTime", ""))
+    return snaps[-1]["id"] if snaps else None

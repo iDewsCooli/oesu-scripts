@@ -4,6 +4,7 @@
   vault run [--only X ...]    nightly backup: list, compare, gate, sync, verify, snapshot
   vault status [--json]       recent runs, quarantined accounts, last clean snapshot
   vault release TARGET        clear a quarantine after a person has reviewed it
+  vault recover-state         rebuild run history and baselines from B2 (standby or new server)
   vault restore-plan ...      show the restore for an account from before an incident
   vault restore ... --execute run that restore into a new folder (never overwrites)
 """
@@ -27,6 +28,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("discover")
+    sub.add_parser("recover-state")
     r = sub.add_parser("run")
     r.add_argument("--only", nargs="*", help="limit to these emails or Shared Drive ids (pilot)")
     r.add_argument("--force", action="store_true", help="sync even if flagged (only after review)")
@@ -57,10 +59,21 @@ def main(argv=None) -> int:
             print(f"{t.kind:7} {'student' if t.student else 'staff  '} {t.label}")
         print(f"{len(ts)} targets")
     elif a.cmd == "run":
-        summary = runner.run_all(cfg, only=a.only, force=a.force, snapshot=not a.no_snapshot)
+        with runner.run_lock(cfg):
+            summary = runner.run_all(cfg, only=a.only, force=a.force, snapshot=not a.no_snapshot)
         report.publish(cfg, summary)
         print(json.dumps(summary, indent=1))
         return 0 if summary.get("snapshot_id") or a.no_snapshot else 2
+    elif a.cmd == "recover-state":
+        from . import tools
+        state_dir = cfg.path("state")
+        if os.path.exists(os.path.join(state_dir, "vault.db")):
+            raise SystemExit(f"{state_dir} already has state; move it aside first")
+        snap = tools.kopia_latest_with_tag(cfg, state_dir, "kind:state")
+        if not snap:
+            raise SystemExit("no state snapshot found in the repository")
+        tools.kopia_restore(cfg, snap, "", state_dir)
+        print(f"state restored from snapshot {snap}")
     elif a.cmd == "status":
         st = State(cfg.path("state"))
         data = {"runs": st.recent_runs(), "quarantined": st.quarantined()}

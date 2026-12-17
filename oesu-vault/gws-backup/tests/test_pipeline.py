@@ -137,5 +137,18 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(self.cfg.path("pending"), "run2", "drive/teacher@oesu.org", "docs")), [])
 
 
+class LockTests(unittest.TestCase):
+    def test_second_runner_refused(self):
+        root = tempfile.mkdtemp()
+        cfg = make_cfg(root)
+        with runner.run_lock(cfg):
+            with self.assertRaises(SystemExit):
+                with runner.run_lock(cfg):
+                    pass
+        with runner.run_lock(cfg):  # released after the first run ends
+            pass
+        shutil.rmtree(root)
+
+
 if __name__ == "__main__":
     unittest.main()

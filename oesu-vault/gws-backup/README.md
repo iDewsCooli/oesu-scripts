@@ -89,6 +89,31 @@ Google Workspace                     Linux Docker host                          
    ```
    The first full run takes days to weeks, because Google limits each account. Start it before a school break.
 
+## Two-server layout (primary and standby)
+
+Not a cluster: two Linux Docker hosts cannot vote reliably (split-brain), and a real cluster needs three nodes and more upkeep than the team can carry. Instead:
+
+| | Server A (primary) | Server B (standby) |
+|---|---|---|
+| Code and config | this repo, `config.yaml` | same repo, same `config.yaml` |
+| Secrets | `/srv/oesu-vault/secrets` (copies in IT Glue) | same files |
+| Staging (about 13 TB) | QNAP NFS export mounted at `/srv/oesu-vault/data` | the same NFS export |
+| State | in staging host's `/data/state`, snapshotted to B2 every night | `vault recover-state` rebuilds it from B2 if A's copy is gone |
+| Timer | `oesu-vault.timer` enabled | installed, **disabled** |
+| Safety | `run_lock` file in shared staging refuses a second runner | same |
+
+Failover when A is down:
+
+```bash
+# on B
+docker compose build                       # or pull the image
+docker compose run --rm vault status       # works if the QNAP share is intact
+docker compose run --rm vault recover-state   # only if state is missing
+sudo systemctl enable --now oesu-vault.timer
+```
+
+The locked Backblaze snapshots do not depend on either server or the QNAP; losing all three costs time, not data.
+
 ## When an account is flagged
 
 1. The email names the account and the reason. Evidence is in `/srv/oesu-vault/data/quarantine/<run>/`.

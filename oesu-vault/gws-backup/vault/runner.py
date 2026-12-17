@@ -24,6 +24,9 @@ import json
 import logging
 import os
 import shutil
+import socket
+import time
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -150,6 +153,37 @@ def process_gmail(cfg, state: State, run_id: str, t: Target) -> Result:
     return Result(t, "clean")
 
 
+@contextmanager
+def run_lock(cfg, stale_hours: float = 36):
+    """One runner at a time across servers sharing the staging folder (QNAP NFS).
+
+    The lock file lives in the shared staging folder, so the standby server
+    refuses to start while the primary is mid-run. A lock older than
+    stale_hours is treated as left behind by a crashed server.
+    """
+    path = os.path.join(cfg.path("staging"), ".vault-run.lock")
+    me = f"{socket.gethostname()} pid {os.getpid()} since {datetime.now(timezone.utc).isoformat()}"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        age_h = (time.time() - os.path.getmtime(path)) / 3600
+        holder = open(path, encoding="utf-8").read().strip()
+        if age_h < stale_hours:
+            raise SystemExit(f"another run holds the lock ({holder}, {age_h:.1f} h old); not starting")
+        log.warning("removing stale lock (%s, %.1f h old)", holder, age_h)
+        os.remove(path)
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(me + "\n")
+    try:
+        yield
+    finally:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+
+
 def run_all(cfg, only: list[str] | None = None, force: bool = False, snapshot: bool = True) -> dict:
     state = State(cfg.path("state"))
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -200,6 +234,15 @@ def run_all(cfg, only: list[str] | None = None, force: bool = False, snapshot: b
     }
     status = "ok" if not errors else "partial"
     state.finish_run(run_id, status, snap_id, clean=snap_id is not None, summary=summary)
+
+    # The small state folder (run history, clean baselines, quarantine list) goes
+    # offsite too, so a standby server or a rebuilt one can recover it from B2.
+    if snapshot:
+        try:
+            summary["state_snapshot_id"] = tools.kopia_snapshot(
+                cfg, cfg.path("state"), {"run": run_id, "kind": "state"}, f"OESU Vault state after {run_id}")
+        except Exception:
+            log.exception("state snapshot failed")
     with open(os.path.join(cfg.path("logs"), f"run-{run_id}.json"), "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=1)
     return summary
